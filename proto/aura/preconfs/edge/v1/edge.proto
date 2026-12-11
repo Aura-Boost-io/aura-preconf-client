@@ -1,0 +1,282 @@
+// Aura preconfirmation feed (subscriber API).
+//
+// Shaped like the public preconfs API, so a client written for it needs few
+// changes. Aura names feeds explicitly ("leader", "bam", "harmonic") instead
+// of exposing one service per feed; "leader" is reported by the producing
+// validator itself; feed and region are validated server-side.
+syntax = "proto3";
+
+package aura.preconfs.edge.v1;
+
+// Unified service: every feed ("leader", "bam", "harmonic") through one
+// request with an explicit feed name, plus coverage and receipts.
+service Feed {
+  rpc Subscribe(SubscribeRequest) returns (stream Update);
+  rpc GetVersion(VersionRequest) returns (VersionResponse);
+  rpc GetCoverage(CoverageRequest) returns (CoverageResponse);
+  // A signed slot anchor plus a Merkle proof that a transaction was in the
+  // slot. Receipts exist only on edges that sign them.
+  rpc GetReceipt(ReceiptRequest) returns (ReceiptResponse);
+}
+
+// Source-specific services in the shape of the public preconfs API.
+// Generated clients get `HarmonicStub` and `BAMStub`, each with GetVersion
+// and a server-streaming Subscribe. The source is implied by the service;
+// one stream serves one region. Auth (`x-token`), entitlements, filters and
+// billing are the same as Feed.Subscribe.
+service Harmonic {
+  rpc GetVersion(VersionRequest) returns (VersionResponse);
+  rpc Subscribe(HarmonicSubscribeRequest) returns (stream HarmonicUpdate);
+}
+
+service BAM {
+  rpc GetVersion(VersionRequest) returns (VersionResponse);
+  rpc Subscribe(BamSubscribeRequest) returns (stream BamUpdate);
+}
+
+message HarmonicSubscribeRequest {
+  // One Harmonic region: AMS, EWR, FRA, LON, TYO, SGP, SLC (case-insensitive).
+  string region = 1;
+  // Named filters; at least one is required. A transaction is delivered if
+  // it matches at least one, and the update lists every filter it matched.
+  map<string, TransactionFilter> transactions = 2;
+}
+
+message BamSubscribeRequest {
+  // One BAM region: AMS, DFW, DUB, EWR, FRA, HKG, IAD, LAX, LON, PIT, SEA,
+  // SIN, SLC, SQQ, TYO (case-insensitive).
+  string region = 1;
+  map<string, TransactionFilter> transactions = 2;
+}
+
+message HarmonicTransaction {
+  // Raw Solana wire bytes (legacy, v0 or v1).
+  bytes transaction = 1;
+  uint64 slot = 2;
+  optional ExecutionResult result = 3;
+  // Upstream region, wire-compatible with a string.
+  bytes region = 4;
+  // Monotonic per region sequence assigned by the edge.
+  uint64 seq = 5;
+}
+
+message BamTransaction {
+  bytes transaction = 1;
+  uint64 slot = 2;
+  optional ExecutionResult result = 3;
+  // BAM node that scheduled the transaction, wire-compatible with a string.
+  bytes node = 4;
+  // BAM scheduler sequence.
+  uint64 sequence = 5;
+  uint32 bundle_position = 6;
+  bool is_revert_on_error = 7;
+}
+
+// Harmonic streams always carry slot framing. A repeated slot_start for a
+// slot already started means the slot restarted: drop what was received for
+// it.
+message HarmonicUpdate {
+  // Names of the filters the transaction matched; empty otherwise.
+  // Wire-compatible with `repeated string`.
+  repeated bytes filters = 1;
+  oneof update {
+    HarmonicTransaction transaction = 2;
+    Ping ping = 3;
+    SlotStart slot_start = 4;
+    SlotEnd slot_end = 5;
+    CoverageClip clip = 6;
+  }
+}
+
+// BAM has no slot framing.
+message BamUpdate {
+  repeated bytes filters = 1;
+  oneof update {
+    BamTransaction transaction = 2;
+    Ping ping = 3;
+    CoverageClip clip = 4;
+  }
+}
+
+message VersionRequest {}
+
+message VersionResponse {
+  string version = 1;
+  // Edge region that answered: fra, ams, nyc.
+  string region = 2;
+  // Base58 Ed25519 key that signs slot anchors. Empty when receipts are off.
+  string edge_pubkey = 3;
+}
+
+message SubscribeRequest {
+  // "bam" or "harmonic".
+  string feed = 1;
+  // Upstream feed region the subscriber wants: fra, ams, ewr, ...
+  // One stream serves one feed in one region.
+  string region = 2;
+  // Named filters. A transaction is delivered if it matches at least one.
+  // Full-feed subscriptions are refused: every filter must select something.
+  map<string, TransactionFilter> transactions = 3;
+  // Emit SlotStart/SlotEnd even when no transaction matched. Default false.
+  bool include_slot_status = 4;
+}
+
+message TransactionFilter {
+  repeated string account_include = 1;
+  repeated string account_required = 2;
+  repeated string account_exclude = 3;
+  repeated string signer_include = 4;
+  repeated string signer_exclude = 5;
+  repeated string signature = 6;
+  repeated InstructionFilter instructions = 7;
+  repeated ExecutionResult execution_results = 8;
+}
+
+message InstructionFilter {
+  string program_id = 1;
+  repeated Memcmp memcmp = 2;
+  optional uint32 data_size = 3;
+}
+
+message Memcmp {
+  uint32 offset = 1;
+  bytes bytes = 2;
+}
+
+enum ExecutionResult {
+  EXECUTION_RESULT_UNSPECIFIED = 0;
+  EXECUTION_RESULT_SUCCESS = 1;
+  EXECUTION_RESULT_EXECUTION_FAILURE = 2;
+  EXECUTION_RESULT_FEES_ONLY = 3;
+}
+
+message SlotStart {
+  uint64 slot = 1;
+  bytes region = 2;
+  bytes feed = 3;
+}
+
+message SlotEnd {
+  uint64 slot = 1;
+  bytes region = 2;
+  bytes feed = 3;
+  // True when the edge closed the slot on a timer because the upstream sent
+  // no explicit end (BAM has no slot framing).
+  bool inferred = 4;
+  // Signed slot anchor. Empty when receipts are disabled.
+  bytes root = 5;
+  bytes anchor_signature = 6;
+  uint64 transaction_count = 7;
+  uint64 first_seq = 8;
+  uint64 last_seq = 9;
+  uint64 closed_ts_ns = 10;
+}
+
+message PreconfTransaction {
+  bytes transaction = 1;
+  uint64 slot = 2;
+  optional ExecutionResult result = 3;
+  // Bytes, not string: these are refcounted on the delivery path so one
+  // transaction does not allocate four Strings per subscriber.
+  bytes region = 4;
+  bytes feed = 5;
+  // Monotonic per (feed, region) sequence assigned by the edge.
+  uint64 seq = 6;
+  // BAM scheduler metadata. Zero for Harmonic.
+  uint64 sequence_id = 7;
+  uint32 bundle_position = 8;
+  bool is_revert_on_error = 9;
+  // Validator collector that supplied the update.
+  bytes validator_id = 10;
+  bytes source_node = 11;
+  // Collector observation time and edge delivery time, nanoseconds since UNIX
+  // epoch. Subscribers can measure the end-to-end preconf latency.
+  uint64 observed_ts_ns = 12;
+  uint64 delivered_ts_ns = 13;
+  // True when this re-delivers a preconf that was already sent, only to fill
+  // in `result`. It reuses the original `seq`, is not billed again, and adds
+  // no slot leaf.
+  bool revision = 14;
+}
+
+message Update {
+  // Names of the request filters this update matched; empty for slot
+  // boundaries and pings.
+  // Filter names as bytes: refcounted on the delivery path.
+  repeated bytes filters = 1;
+  oneof payload {
+    PreconfTransaction transaction = 2;
+    Ping ping = 3;
+    SlotStart slot_start = 4;
+    SlotEnd slot_end = 5;
+    CoverageClip clip = 6;
+    // Upstream collection gap, not a subscriber coverage clip.
+    Gap gap = 7;
+  }
+}
+
+message Gap {
+  bytes feed = 1;
+  bytes region = 2;
+  uint64 slot = 3;
+  uint64 missing = 4;
+}
+
+message Ping {}
+
+message CoverageClip {
+  // Matching transactions withheld since the previous notice because the
+  // subscription exceeded its coverage share.
+  uint64 transactions = 1;
+}
+
+message CoverageRequest {
+  string feed = 1;
+  string region = 2;
+  // Look-back window; 0 means the current epoch.
+  uint64 slots = 3;
+}
+
+message CoverageResponse {
+  string feed = 1;
+  string region = 2;
+  // Covered slots divided by observed slots, 0..1.
+  double coverage = 3;
+  uint64 observed_slots = 4;
+  uint64 covered_slots = 5;
+  repeated ValidatorCoverage validators = 6;
+}
+
+message ValidatorCoverage {
+  string validator_id = 1;
+  string identity = 2;
+  uint64 covered_slots = 3;
+  uint64 transactions = 4;
+  uint64 last_slot = 5;
+}
+
+message ReceiptRequest {
+  string feed = 1;
+  string region = 2;
+  uint64 slot = 3;
+  // The transaction's first signature.
+  bytes signature = 4;
+}
+
+message ReceiptResponse {
+  string feed = 1;
+  string region = 2;
+  uint64 slot = 3;
+  bytes signature = 4;
+  bytes root = 5;
+  uint64 index = 6;
+  uint64 transaction_count = 7;
+  // Merkle path from the leaf to the root; each entry is 32 bytes.
+  repeated bytes proof = 8;
+  string edge_pubkey = 9;
+  // Ed25519 signature over the canonical slot anchor.
+  bytes anchor_signature = 10;
+  uint64 first_seq = 11;
+  uint64 last_seq = 12;
+  uint64 closed_ts_ns = 13;
+}

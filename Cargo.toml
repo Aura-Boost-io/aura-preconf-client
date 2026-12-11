@@ -1,0 +1,26 @@
+[package]
+name = "aura-preconf-client"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+description = "Client for the Aura Solana preconfirmation feed"
+repository = "https://github.com/Aura-Boost-io/aura-preconf-client"
+
+[lib]
+doctest = false
+
+[dependencies]
+anyhow = "1"
+futures = "0.3"
+prost = "0.14"
+tonic = { version = "0.14", default-features = false, features = ["codegen", "channel", "tls-ring", "tls-webpki-roots"] }
+tonic-prost = "0.14"
+
+[dev-dependencies]
+bs58 = "0.5"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[build-dependencies]
+protoc-bin-vendored = "3"
+tonic-prost-build = "0.14"
