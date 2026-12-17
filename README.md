@@ -12,13 +12,25 @@ This repository holds what a client needs:
 
 ## Access
 
-You need an **API key** and the **edge endpoints** (`https://<edge>:7001`),
-which Aura gives you together. Edges use publicly trusted TLS certificates,
-so no extra CA is needed. Every call carries the key in the `x-token`
-metadata header.
+1. **Get an API key**: create an account and a key at
+   <https://fra.auraboost.wtf/portal>. The same key works for transaction
+   landing and for this feed.
+2. **Open the dashboard** at <https://preconf.auraboost.io> and sign in with
+   that key. Press *Enable prepaid credits* if you see it: it gives you your
+   own SOL deposit address. The dashboard shows your balance, deposits, usage
+   and a step-by-step guide.
+3. **Connect** to the edge nearest to you. Every call carries the key in the
+   `x-token` metadata header. Edges use publicly trusted TLS certificates, so
+   no extra CA is needed.
 
-With the same API key you log in to the Aura dashboard. It shows your credit
-balance, your deposit address, deposits, usage and a step-by-step guide.
+| Edge | Region code | Endpoint |
+|---|---|---|
+| Frankfurt | `fra` | `https://64.130.32.177:7001` |
+| Amsterdam | `ams` | `https://198.13.134.177:7001` |
+| New York | `ewr` | `https://45.63.11.162:7001` |
+
+Questions: Telegram <https://t.me/auraboosting> or Discord
+<https://discord.gg/Dn3fUaucVH>.
 
 ## Feeds and regions
 
