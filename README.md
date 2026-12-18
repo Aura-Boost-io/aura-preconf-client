@@ -32,64 +32,158 @@ This repository holds what a client needs:
 Questions: Telegram <https://t.me/auraboosting> or Discord
 <https://discord.gg/Dn3fUaucVH>.
 
+## Quick check
+
+[`examples/try.sh`](examples/try.sh) needs only `grpcurl` and `python3`.
+It prints the edge version and the coverage, then streams every transaction
+from the leader slots of one region for a few minutes:
+
+```bash
+AURA_API_KEY=<key> ./examples/try.sh ams 15      # region ams, 15 minutes
+AURA_EDGE=198.13.134.177:7001 AURA_API_KEY=<key> ./examples/try.sh fra
+```
+
 ## Feeds and regions
 
-One stream serves one feed and one region.
+One stream serves **one feed and one region**. Every edge carries every
+region, so connect to the edge nearest to *you*, not to the region.
 
-| Feed | What it carries |
-|---|---|
-| `leader` | Reported by the producing validator itself |
-| `bam` | BAM regions: `ams dfw dub ewr fra hkg iad lax lon pit sea sin slc sqq tyo` |
-| `harmonic` | Harmonic regions: `ams ewr fra lon tyo sgp slc` |
+| Feed | What it carries | Regions |
+|---|---|---|
+| `leader` | Transactions reported by the producing validator itself, during its leader slots | the regions of Aura's partner validators: today **`fra` and `ams`** |
+| `bam` | BAM regions | `ams dfw dub ewr fra hkg iad lax lon pit sea sin slc sqq tyo` |
+| `harmonic` | Harmonic regions | `ams ewr fra lon tyo sgp slc` |
 
-Region names are case-insensitive. A valid region with no data source yet
-is accepted and stays quiet.
+**What carries data today: only `leader` in `fra` and `ams`.** `bam` and
+`harmonic` subscriptions are accepted but have no data source yet, so they
+stay silent. Ask `GetCoverage(feed, region)` which feed and region have
+validators and how many slots they covered: a response with no validators
+means that stream will be quiet.
+
+Data only flows while a partner validator is the leader, a small share of
+all slots. Minutes without a transaction between leader slots are normal;
+use `include_slot_status: true` to see each leader slot start and end.
+
+Region names are case-insensitive. A valid region with no data source is
+accepted and stays quiet.
 
 ## Services
 
-Package `aura.preconfs.edge.v1`.
+Package `aura.preconfs.edge.v1`. Every call carries the key in the `x-token`
+metadata header.
 
-| Service | Methods |
-|---|---|
-| `Feed` | `Subscribe` (server stream; feed named per request), `GetVersion`, `GetCoverage`, `GetReceipt` |
-| `Harmonic` | `GetVersion`, `Subscribe` (server stream) |
-| `BAM` | `GetVersion`, `Subscribe` (server stream) |
+| Service | Method | Request | Returns |
+|---|---|---|---|
+| `Feed` | `Subscribe` | `SubscribeRequest` | stream of `Update` |
+| `Feed` | `GetVersion` | `{}` | `version`, `region` (the edge: `fra`, `ams`, `nyc`), `edge_pubkey` (receipt key, empty when receipts are off) |
+| `Feed` | `GetCoverage` | `feed`, `region`, `slots` (look-back; 0 = current epoch) | `coverage` (0..1), `observed_slots`, `covered_slots`, `validators[]`: `validator_id`, `identity`, `covered_slots`, `transactions`, `last_slot` |
+| `Feed` | `GetReceipt` | `feed`, `region`, `slot`, `signature` (64 bytes) | see [Receipts](#receipts) |
+| `Harmonic` | `Subscribe` | `region`, `transactions` | stream of `HarmonicUpdate` |
+| `BAM` | `Subscribe` | `region`, `transactions` | stream of `BamUpdate` |
+| `Harmonic`, `BAM` | `GetVersion` | `{}` | as above |
 
 `Harmonic` and `BAM` have the shape of the public preconfs API, so existing
-clients need few changes. `Feed` adds slot framing, gaps, coverage and
-receipts.
+clients need few changes; their feed is implied by the service. `Feed` adds
+slot framing, gaps, coverage and receipts. Auth, filters, limits and billing
+are the same for all three.
+
+### `SubscribeRequest` (Feed)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `feed` | string | `leader`, `bam` or `harmonic` (required) |
+| `region` | string | one region of that feed (required) |
+| `transactions` | map name → `TransactionFilter` | named filters, at least one (required) |
+| `include_slot_status` | bool | also send `slot_start` / `slot_end` for slots where nothing matched (default false) |
 
 ## Filters
 
-`transactions` is a map of named `TransactionFilter`s and must not be empty:
-there is no full feed. A transaction is delivered when at least one filter
-matches, and the update lists every filter name it matched. Within one
-filter, every clause that is set must hold.
+There is no full feed: `transactions` must hold at least one filter and every
+filter must select something. A transaction is delivered when **at least one
+filter** matches, and the update lists every filter name it matched (`filters`).
+Within one filter, **every clause that is set must hold**; an empty clause is
+ignored.
 
-- **Positive clauses** (at least one is required):
-  - `account_include`: any of these accounts;
-  - `account_required`: all of these accounts;
-  - `signer_include`: any of these signers;
-  - `signature`: the first signature, base58;
-  - `instructions`: any of these, each a `program_id` plus every `memcmp` and an optional `data_size`.
-- **Narrowing clauses:** `account_exclude`, `signer_exclude`,
-  `execution_results` (`SUCCESS`, `EXECUTION_FAILURE`, `FEES_ONLY`).
+`TransactionFilter` fields (keys are base58 32-byte public keys):
+
+| Field | Kind | Matches when |
+|---|---|---|
+| `account_include` | positive | the transaction uses **any** of these accounts |
+| `account_required` | positive | the transaction uses **all** of these accounts |
+| `signer_include` | positive | any of these accounts signed it |
+| `signature` | positive | its first signature (base58, 64 bytes) is one of these |
+| `instructions` | positive | any top-level instruction matches any entry (below) |
+| `account_exclude` | narrowing | it uses **none** of these accounts |
+| `signer_exclude` | narrowing | none of these accounts signed it |
+| `execution_results` | narrowing | its result is one of `EXECUTION_RESULT_SUCCESS` (1), `EXECUTION_RESULT_EXECUTION_FAILURE` (2), `EXECUTION_RESULT_FEES_ONLY` (3) |
+
+At least one positive field must be set; narrowing fields alone are refused.
+
+`InstructionFilter` (one entry of `instructions`):
+
+| Field | Meaning |
+|---|---|
+| `program_id` | the instruction's program (required) |
+| `memcmp[]` | each `{offset, bytes}` must equal the instruction data at `offset`: up to 4 entries, each 1..128 bytes (base64 in JSON) |
+| `data_size` | optional: the instruction data is exactly this many bytes |
 
 Account clauses also match the accounts a v0 transaction loads from address
 lookup tables. Only top-level instructions are matched; CPIs are not visible.
-Invalid input fails with `INVALID_ARGUMENT`, and the message names the filter,
-the field and the value.
+
+Example: every transaction that calls Jupiter v6 and did not fail.
+
+```json
+{"feed":"leader","region":"ams","include_slot_status":true,
+ "transactions":{"jup":{"instructions":[{"program_id":"JUP6LkbZbjS1jKKwapdHNd6AQ2FZjSb6bS3Pf7VvTB8"}],
+                        "execution_results":["EXECUTION_RESULT_SUCCESS"]}}}
+```
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| filters per subscription | 64 |
+| filter name | 1..64 bytes |
+| entries in one account, signer or signature list | 10,000 |
+| entries across all filters of one subscription | 20,000 |
+| `memcmp` entries per instruction | 4, each 1..128 bytes |
+| concurrent streams per key | 4 |
+| `GetCoverage` / `GetReceipt` | rate-limited per key (`RESOURCE_EXHAUSTED`, retry shortly) |
+| receipts kept | the last 64 closed slots |
 
 ## Updates
 
-- `transaction`: the raw Solana wire bytes (legacy, v0 or v1), plus `slot`,
-  an optional `result`, and the edge's per-region `seq`.
-- `slot_start` / `slot_end` (on `Feed`, with `include_slot_status`): slot
-  boundaries. `slot_end` carries the transaction count, the sequence range and
-  a Merkle root.
-- `gap`: the edge lost upstream data for a range.
-- `clip`: matching transactions were withheld because your stream fell behind.
-- `ping`: keepalive.
+`Feed.Subscribe` sends `Update { filters, payload }`; `filters` names the
+filters a transaction matched (empty for other payloads). Payloads:
+
+| Payload | Fields |
+|---|---|
+| `transaction` | `transaction` (raw Solana wire bytes: legacy, v0 or v1), `slot`, `result` (optional), `region`, `feed`, `seq` (per feed and region, monotonic), `validator_id` and `source_node` (who supplied it), `observed_ts_ns` (seen by the validator) and `delivered_ts_ns` (sent by the edge) for latency, `revision`; BAM only: `sequence_id`, `bundle_position`, `is_revert_on_error` |
+| `slot_start` | `slot`, `region`, `feed` |
+| `slot_end` | `slot`, `region`, `feed`, `transaction_count`, `first_seq`, `last_seq`, `closed_ts_ns`, `inferred` (closed on a timer: the source sent no end), `root` and `anchor_signature` (signed anchor, when receipts are on) |
+| `gap` | `feed`, `region`, `slot`, `missing`: the edge lost upstream data for that slot |
+| `clip` | `transactions`: matching transactions withheld because your stream fell behind |
+| `ping` | keepalive, every 5 s |
+
+`revision: true` re-sends a transaction already delivered only to fill in
+`result`; it keeps the original `seq` and is not billed again.
+
+`HarmonicUpdate` has `transaction` (`transaction`, `slot`, `result`, `region`,
+`seq`), `slot_start`, `slot_end`, `clip` and `ping`; Harmonic streams always
+carry slot framing. `BamUpdate` has `transaction` (`transaction`, `slot`,
+`result`, `node`, `sequence`, `bundle_position`, `is_revert_on_error`), `clip`
+and `ping`, without slot framing.
+
+## Errors
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `UNAUTHENTICATED` | no `x-token`, or the key is not entitled to preconfs | send the key; check it in the portal |
+| `PERMISSION_DENIED` | the key is not entitled to this feed and region, or the stream was closed by Aura (the message says why) | subscribe within your entitlement |
+| `INVALID_ARGUMENT` | a missing feed or region, or an invalid filter: the message names the filter, the field and the value | fix the request |
+| `FAILED_PRECONDITION` | the key is not linked to prepaid credits yet, or no price is set for this feed and region | enable prepaid credits on the dashboard |
+| `RESOURCE_EXHAUSTED` | credits ran out, too many concurrent streams, or the coverage/receipt query rate was exceeded | deposit, close streams, or retry shortly |
+| `UNAVAILABLE` | the edge is draining for a restart, or metering is down | reconnect, ideally to another edge |
 
 ## Your client must
 

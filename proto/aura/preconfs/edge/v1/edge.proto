@@ -109,7 +109,7 @@ message VersionResponse {
 }
 
 message SubscribeRequest {
-  // "bam" or "harmonic".
+  // "leader", "bam" or "harmonic".
   string feed = 1;
   // Upstream feed region the subscriber wants: fra, ams, ewr, ...
   // One stream serves one feed in one region.
