@@ -198,10 +198,11 @@ and `ping`, without slot framing.
 
 Usage is paid from **prepaid credits**:
 
-- One credit is $0.0001.
-- A delivered transaction costs 1 credit ($100 per million).
+- One credit is $0.000001 (one micro-dollar).
+- A delivered transaction costs $0.0001 (100 credits; $100 per million).
 - Each leader slot in which you received at least one transaction costs at
-  least 20 credits ($0.002).
+  least $0.00149 (1,490 credits).
+- The dashboard's Account page always shows the prices in force.
 - Only delivered transactions are counted: a transaction none of your filters
   matched is never billed.
 
