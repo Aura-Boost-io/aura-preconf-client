@@ -56,9 +56,8 @@ region, so connect to the edge nearest to *you*, not to the region.
 
 **What carries data today: only `leader` in `fra` and `ams`.** `bam` and
 `harmonic` subscriptions are accepted but have no data source yet, so they
-stay silent. Ask `GetCoverage(feed, region)` which feed and region have
-validators and how many slots they covered: a response with no validators
-means that stream will be quiet.
+stay silent. Ask `GetCoverage(feed, region)` how many slots a feed and
+region covered: `covered_slots` of 0 means that stream will be quiet.
 
 Data only flows while a partner validator is the leader, a small share of
 all slots. Minutes without a transaction between leader slots are normal;
@@ -76,7 +75,7 @@ metadata header.
 |---|---|---|---|
 | `Feed` | `Subscribe` | `SubscribeRequest` | stream of `Update` |
 | `Feed` | `GetVersion` | `{}` | `version`, `region` (the edge: `fra`, `ams`, `nyc`), `edge_pubkey` (receipt key, empty when receipts are off) |
-| `Feed` | `GetCoverage` | `feed`, `region`, `slots` (look-back; 0 = current epoch) | `coverage` (0..1), `observed_slots`, `covered_slots`, `validators[]`: `validator_id`, `identity`, `covered_slots`, `transactions`, `last_slot` |
+| `Feed` | `GetCoverage` | `feed`, `region`, `slots` (look-back; 0 = current epoch) | `coverage` (0..1), `observed_slots`, `covered_slots` (`validators` is reserved and always empty) |
 | `Feed` | `GetReceipt` | `feed`, `region`, `slot`, `signature` (64 bytes) | see [Receipts](#receipts) |
 | `Harmonic` | `Subscribe` | `region`, `transactions` | stream of `HarmonicUpdate` |
 | `BAM` | `Subscribe` | `region`, `transactions` | stream of `BamUpdate` |
@@ -158,7 +157,7 @@ filters a transaction matched (empty for other payloads). Payloads:
 
 | Payload | Fields |
 |---|---|
-| `transaction` | `transaction` (raw Solana wire bytes: legacy, v0 or v1), `slot`, `result` (optional), `region`, `feed`, `seq` (per feed and region, monotonic), `validator_id` and `source_node` (who supplied it), `observed_ts_ns` (seen by the validator) and `delivered_ts_ns` (sent by the edge) for latency, `revision`; BAM only: `sequence_id`, `bundle_position`, `is_revert_on_error` |
+| `transaction` | `transaction` (raw Solana wire bytes: legacy, v0 or v1), `slot`, `result` (optional), `region`, `feed`, `seq` (per feed and region, monotonic), `observed_ts_ns` (seen by the validator) and `delivered_ts_ns` (sent by the edge) for latency, `revision`; BAM only: `sequence_id`, `bundle_position`, `is_revert_on_error` |
 | `slot_start` | `slot`, `region`, `feed` |
 | `slot_end` | `slot`, `region`, `feed`, `transaction_count`, `first_seq`, `last_seq`, `closed_ts_ns`, `inferred` (closed on a timer: the source sent no end), `root` and `anchor_signature` (signed anchor, when receipts are on) |
 | `gap` | `feed`, `region`, `slot`, `missing`: the edge lost upstream data for that slot |
@@ -171,7 +170,7 @@ filters a transaction matched (empty for other payloads). Payloads:
 `HarmonicUpdate` has `transaction` (`transaction`, `slot`, `result`, `region`,
 `seq`), `slot_start`, `slot_end`, `clip` and `ping`; Harmonic streams always
 carry slot framing. `BamUpdate` has `transaction` (`transaction`, `slot`,
-`result`, `node`, `sequence`, `bundle_position`, `is_revert_on_error`), `clip`
+`result`, `sequence`, `bundle_position`, `is_revert_on_error`), `clip`
 and `ping`, without slot framing.
 
 ## Errors

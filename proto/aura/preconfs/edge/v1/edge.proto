@@ -64,7 +64,7 @@ message BamTransaction {
   bytes transaction = 1;
   uint64 slot = 2;
   optional ExecutionResult result = 3;
-  // BAM node that scheduled the transaction, wire-compatible with a string.
+  // Reserved; always empty: the source is not published.
   bytes node = 4;
   // BAM scheduler sequence.
   uint64 sequence = 5;
@@ -186,7 +186,8 @@ message PreconfTransaction {
   uint64 sequence_id = 7;
   uint32 bundle_position = 8;
   bool is_revert_on_error = 9;
-  // Validator collector that supplied the update.
+  // Reserved; always empty: which validator supplied the update is not
+  // published.
   bytes validator_id = 10;
   bytes source_node = 11;
   // Collector observation time and edge delivery time, nanoseconds since UNIX
@@ -244,6 +245,7 @@ message CoverageResponse {
   double coverage = 3;
   uint64 observed_slots = 4;
   uint64 covered_slots = 5;
+  // Reserved; always empty: connected validators are not published.
   repeated ValidatorCoverage validators = 6;
 }
 
